@@ -945,6 +945,187 @@ def cmd_probe(args):
     return 0
 
 
+# ------------------------------------------- compare-models (comparison view)
+# Side-by-side comparison: architecture, context window, size, license,
+# cost and latency — the way developers actually pick a model.
+# Prices are NEVER invented: cost rows only appear from --price-a/--price-b
+# (USD per 1M tokens, supplied by the user from the provider's price page).
+# Latency is only measured when the user gives their own endpoints.
+
+import statistics as _statistics
+
+
+def hf_model_license(model_id):
+    """License from the HF model card metadata, or None. Best-effort:
+    a failed lookup must not break the comparison."""
+    try:
+        r = requests.get(f"{HF}/api/models/{model_id}", headers=UA,
+                         timeout=TIMEOUT)
+        if r.status_code != 200:
+            return None
+        data = r.json()
+        card = data.get("cardData") or {}
+        lic = card.get("license")
+        if isinstance(lic, list):
+            lic = ", ".join(str(x) for x in lic)
+        if not lic:
+            for tag in data.get("tags") or []:
+                if tag.startswith("license:"):
+                    lic = tag.split(":", 1)[1]
+                    break
+        return lic
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def fetch_model_summary(model_id):
+    """Config + license summary for one model, or None if no config."""
+    cfg = hf_get_json(model_id, "config.json")
+    if cfg is None:
+        return None
+    info = analyse_config(model_id, cfg)
+    info["license"] = hf_model_license(model_id)
+    p = info["estimated_parameters"]
+    info["size_fp16_bytes"] = p * 2 if p else None
+    info["size_fp32_bytes"] = p * 4 if p else None
+    return info
+
+
+def measure_latency(base_url, model, api_key=None, call_fn=None, runs=3):
+    """Median latency of `runs` short requests. call_fn is injectable
+    for offline tests. Returns dict; errors reported, never raised."""
+    call_fn = call_fn or call_chat
+    times, errors = [], []
+    for _ in range(runs):
+        try:
+            _text, secs = call_fn(base_url, model, api_key,
+                                  "Reply with only: ok")
+            times.append(secs)
+        except Exception as e:
+            errors.append(str(e))
+    return {
+        "runs": runs, "ok_runs": len(times),
+        "median_s": round(_statistics.median(times), 3) if times else None,
+        "times_s": [round(t, 3) for t in times],
+        "errors": errors,
+    }
+
+
+def _fmt_int(v):
+    return f"{v:,}" if isinstance(v, int) else ("—" if v is None else str(v))
+
+
+def _fmt_params(p):
+    if not p:
+        return "—"
+    return f"~{p/1e6:.0f}M ({p/1e9:.2f}B)"
+
+
+def _fmt_cost(price_per_1m, tokens, flag):
+    if price_per_1m is None:
+        return f"not set — pass {flag} USD/1M tokens"
+    return f"${price_per_1m * tokens / 1e6:.4f} for {tokens:,} tokens"
+
+
+def _fmt_latency(lat, flag):
+    if lat is None:
+        return f"not measured — pass {flag} URL"
+    if lat["median_s"] is None:
+        return f"failed ({lat['errors'][0] if lat['errors'] else 'no reply'})"
+    return (f"{lat['median_s']}s median of {lat['ok_runs']} short requests")
+
+
+def comparison_table(a, b, price_a=None, price_b=None, tokens=1000000,
+                     latency_a=None, latency_b=None):
+    """Pure function: two summaries -> side-by-side text table."""
+    rows = [
+        ("Architecture", a["architecture"], b["architecture"]),
+        ("Layers", _fmt_int(a["layers"]), _fmt_int(b["layers"])),
+        ("Attention heads", _fmt_int(a["attention_heads"]),
+         _fmt_int(b["attention_heads"])),
+        ("KV heads", _fmt_int(a["kv_heads"]), _fmt_int(b["kv_heads"])),
+        ("Hidden size", _fmt_int(a["hidden_size"]),
+         _fmt_int(b["hidden_size"])),
+        ("Vocab size", _fmt_int(a["vocab_size"]), _fmt_int(b["vocab_size"])),
+        ("Context window", _fmt_int(a["context_length"]) + " tokens"
+         if a["context_length"] else "—",
+         _fmt_int(b["context_length"]) + " tokens"
+         if b["context_length"] else "—"),
+        ("Est. parameters", _fmt_params(a["estimated_parameters"]),
+         _fmt_params(b["estimated_parameters"])),
+        ("Est. size (fp16)",
+         human(a["size_fp16_bytes"]) if a["size_fp16_bytes"] else "—",
+         human(b["size_fp16_bytes"]) if b["size_fp16_bytes"] else "—"),
+        ("License", a.get("license") or "not listed on model card",
+         b.get("license") or "not listed on model card"),
+        ("Price / 1M tokens",
+         f"${price_a}" if price_a is not None
+         else "not set — pass --price-a",
+         f"${price_b}" if price_b is not None
+         else "not set — pass --price-b"),
+        ("Cost", _fmt_cost(price_a, tokens, "--price-a"),
+         _fmt_cost(price_b, tokens, "--price-b")),
+        ("Latency", _fmt_latency(latency_a, "--endpoint-a"),
+         _fmt_latency(latency_b, "--endpoint-b")),
+    ]
+    w0 = max(len(r[0]) for r in rows)
+    w1 = max(len(a["model"]), max(len(str(r[1])) for r in rows))
+    w2 = max(len(b["model"]), max(len(str(r[2])) for r in rows))
+    lines = [f"{'':<{w0}}  {a['model']:<{w1}}  {b['model']:<{w2}}",
+             f"{'-'*w0}  {'-'*w1}  {'-'*w2}"]
+    for label, va, vb in rows:
+        lines.append(f"{label:<{w0}}  {str(va):<{w1}}  {str(vb):<{w2}}")
+    return "\n".join(lines)
+
+
+def cmd_compare_models(args):
+    a = fetch_model_summary(args.model_a)
+    if a is None:
+        print(f"No config.json found for '{args.model_a}'. Check the "
+              f"model id on huggingface.co (example: gpt2).")
+        return 1
+    b = fetch_model_summary(args.model_b)
+    if b is None:
+        print(f"No config.json found for '{args.model_b}'. Check the "
+              f"model id on huggingface.co (example: Qwen/Qwen2.5-0.5B).")
+        return 1
+    latency_a = latency_b = None
+    if args.endpoint_a:
+        key = os.environ.get(args.key_env_a) or os.environ.get(
+            "MODELSEEKER_API_KEY")
+        print(f"Measuring latency: {args.endpoint_a} (3 short requests)...")
+        latency_a = measure_latency(args.endpoint_a,
+                                    args.api_model_a or args.model_a, key)
+    if args.endpoint_b:
+        key = os.environ.get(args.key_env_b) or os.environ.get(
+            "MODELSEEKER_API_KEY")
+        print(f"Measuring latency: {args.endpoint_b} (3 short requests)...")
+        latency_b = measure_latency(args.endpoint_b,
+                                    args.api_model_b or args.model_b, key)
+    print()
+    print(comparison_table(a, b, args.price_a, args.price_b, args.tokens,
+                           latency_a, latency_b))
+    print()
+    print("Roman Urdu mein: context window batata hai model ek waqt mein "
+          "kitna text parh sakta hai, size batata hai laptop par kitni "
+          "jagah/RAM lagegi, cost aur latency batate hain API par chalana "
+          "kitna mehenga aur kitna tez hoga. Developer model inhi cheezon "
+          "ko side by side rakh kar chunta hai.")
+    if args.price_a is None or args.price_b is None:
+        print("Cost ke liye provider ki price page se rate lo aur do: "
+              "--price-a 0.20 --price-b 0.60 (USD per 1M tokens). "
+              "ModelSeeker qeemat khud nahi banata.")
+    if latency_a is None or latency_b is None:
+        print("Latency naapne ke liye apna endpoint do: "
+              "--endpoint-a https://api.groq.com/openai/v1 "
+              "--api-model-a MODEL-NAME, key env var "
+              "MODELSEEKER_API_KEY_A mein rakho (chat/code mein kabhi "
+              "nahi). Local Ollama: --endpoint-a http://localhost:11434/v1")
+    print("Parameters/size config maths se estimate hain; exact count "
+          "ke liye `tensors` chalao.")
+    return 0
+
+
 # ------------------------------------------------------- finetune-pack (v2)
 
 _FT_DATASET = [
@@ -1200,6 +1381,34 @@ def main(argv=None):
     s.add_argument("--out", default="probe-report",
                    help="report prefix; writes <out>.md and <out>.json")
     s.set_defaults(fn=cmd_probe)
+
+    s = sub.add_parser("compare-models",
+                       help="side-by-side comparison of two HF models: "
+                            "architecture, context window, size, license, "
+                            "cost, latency")
+    s.add_argument("model_a")
+    s.add_argument("model_b")
+    s.add_argument("--price-a", type=float,
+                   help="USD per 1M tokens for model A (from the "
+                        "provider's price page; never guessed)")
+    s.add_argument("--price-b", type=float,
+                   help="USD per 1M tokens for model B")
+    s.add_argument("--tokens", type=int, default=1000000,
+                   help="token count for the cost row (default 1000000)")
+    s.add_argument("--endpoint-a",
+                   help="OpenAI-compatible base URL to measure model A "
+                        "latency (3 short requests)")
+    s.add_argument("--endpoint-b",
+                   help="OpenAI-compatible base URL for model B latency")
+    s.add_argument("--api-model-a",
+                   help="model name at endpoint A (default: the HF id)")
+    s.add_argument("--api-model-b",
+                   help="model name at endpoint B (default: the HF id)")
+    s.add_argument("--key-env-a", default="MODELSEEKER_API_KEY_A",
+                   help="env var holding endpoint A's API key")
+    s.add_argument("--key-env-b", default="MODELSEEKER_API_KEY_B",
+                   help="env var holding endpoint B's API key")
+    s.set_defaults(fn=cmd_compare_models)
 
     s = sub.add_parser("finetune-pack", help="generate Kaggle/Colab LoRA "
                        "fine-tuning notebook + dataset template")

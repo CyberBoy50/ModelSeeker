@@ -8,8 +8,17 @@ compare before/after — no GPU, no PyTorch, no 500 MB downloads. The
 architecture and tensor map are read from file **headers only** (a few
 KB), so it runs on a student laptop.
 
-Explanations come in simple English + Roman Urdu, with four starter
+Explanations come in simple English + Roman Urdu, with starter
 lessons in `lessons/`.
+
+**New: `compare-models`** — the comparison view developers actually
+pick models with: two Hugging Face models side by side — architecture,
+layers, heads, hidden size, vocab, **context window**, estimated
+parameters and size, license, **cost** and **latency**. Prices are
+never invented: pass `--price-a/--price-b` (USD per 1M tokens, from
+the provider's price page) and ModelSeeker does the maths. Latency is
+measured only against endpoints you supply (3 short requests, median),
+with keys in env vars.
 
 **New in v2:** `probe` — black-box behaviour testing of any
 OpenAI-compatible API (Groq, OpenRouter, local Ollama/LM Studio):
@@ -130,7 +139,26 @@ Hugging Face commands.
    `probe-report.json` saved. Add `--compare-base-url` and
    `--compare-model` to test two models side by side.
 
-9. Generate your fine-tuning pack:
+9. Compare two models side by side (cost, context window, latency):
+   ```
+   python modelseeker.py compare-models gpt2 Qwen/Qwen2.5-0.5B
+   ```
+   Expected output:
+   ```
+                      gpt2                 Qwen/Qwen2.5-0.5B
+   Context window     1,024 tokens         32,768 tokens
+   Est. parameters    ~124M (0.12B)        ~494M (0.49B)
+   License            mit                  apache-2.0
+   Price / 1M tokens  not set — pass --price-a   ...
+   Latency            not measured — pass --endpoint-a URL   ...
+   ```
+   Add real prices from the provider's price page
+   (`--price-a 0.20 --price-b 0.60 --tokens 2000000`) for the cost
+   row, and your own endpoints (`--endpoint-a http://localhost:11434/v1
+   --api-model-a qwen2.5:0.5b`) to measure latency. ModelSeeker never
+   invents a price.
+
+10. Generate your fine-tuning pack:
    ```
    python modelseeker.py finetune-pack
    ```
@@ -149,6 +177,7 @@ Hugging Face commands.
 | `stats <file.safetensors> [--tensor NAME]` | mean/std/min/max of local tensors (numpy memmap) |
 | `edit <file> --tensor NAME --scale X --out NEW` | Scale/zero one tensor, save a new verified file; original untouched |
 | `compare <a> <b>` | Which tensors changed, and by how much |
+| `compare-models <hf-a> <hf-b> [--price-a X --price-b Y] [--tokens N] [--endpoint-a URL --endpoint-b URL]` | Side-by-side model comparison: architecture, context window, est. params/size, license, cost (user-supplied prices only), latency (median of 3, your endpoints only) |
 | `serve [--port 8765]` | Dark-theme web UI on localhost (stdlib only) |
 | `probe --base-url URL --model NAME [--compare-base-url URL --compare-model NAME]` | Black-box behaviour test: 31 scored prompts, latency, markdown+JSON report card. API key from `MODELSEEKER_API_KEY` env var only |
 | `finetune-pack [--out DIR] [--model ID]` | Kaggle/Colab LoRA notebook + JSONL dataset template + Roman Urdu guide |
