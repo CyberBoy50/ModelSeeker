@@ -188,8 +188,12 @@ serious students and small teams:
 - **Dataset-builder** — turn your own notes/files into a clean
   `train.jsonl` for fine-tuning
 
-Pro is delivered manually with a license key — message Cyber's
-Agency on WhatsApp to ask about it. Everything in this free repo
+**Price: PKR 1,499 in Pakistan / $19 worldwide, one-time payment.**
+Launch offer: the first 10 buyers get Pro for **PKR 999** in
+exchange for feedback/review.
+
+Pro is delivered manually with a license key — buy or ask on
+WhatsApp: https://wa.me/923139205844. Everything in this free repo
 stays free.
 
 ## License
