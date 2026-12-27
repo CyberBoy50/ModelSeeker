@@ -192,9 +192,11 @@ serious students and small teams:
 Launch offer: the first 10 buyers get Pro for **PKR 999** in
 exchange for feedback/review.
 
-Pro is delivered manually with a license key — buy or ask on
-WhatsApp: https://wa.me/923139205844. Everything in this free repo
-stays free.
+Pro is delivered with a license key by email — order here:
+https://cyber-agency.pages.dev/#order-pro
+Submit the order form, we email you the payment details, and after
+payment confirmation your license key is delivered by email.
+Everything in this free repo stays free.
 
 ## License
 
