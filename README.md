@@ -192,7 +192,11 @@ serious students and small teams:
 Launch offer: the first 10 buyers get Pro for **PKR 999** in
 exchange for feedback/review.
 
-Pro is delivered with a license key by email — order here:
+**Buy Pro — $19 (instant download + license key, card via Polar):**
+https://buy.polar.sh/polar_cl_ONtZHMrVK56ZYLJy6NUyLhEibuJsm4mRuPEjW28BQ0L
+
+In Pakistan (PKR 1,499, launch PKR 999 for the first 10 buyers),
+order with Easypaisa/JazzCash here:
 https://cyber-agency.pages.dev/#order-pro
 Submit the order form, we email you the payment details, and after
 payment confirmation your license key is delivered by email.
